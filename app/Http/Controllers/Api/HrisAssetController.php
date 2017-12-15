@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\HrisAsset;
+use App\Services\ActivityLogService;
 use App\Models\Employee;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
@@ -308,6 +309,7 @@ class HrisAssetController extends Controller
         $asset = HrisAsset::where('tenant_id', $tenantId)->findOrFail($id);
         $asset->delete();
 
+        ActivityLogService::log($request, 'hris_asset', 'delete', "Menghapus aset inventaris: {$asset->name}");
         return response()->json(['message' => 'Aset berhasil dihapus.']);
     }
 }

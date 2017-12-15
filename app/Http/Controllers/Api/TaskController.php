@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Task;
+use App\Services\ActivityLogService;
 use App\Models\Employee;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
@@ -222,6 +223,7 @@ class TaskController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
+        ActivityLogService::log($request, 'task', 'delete', "Menghapus tugas operasional: {$task->title}");
         $task->delete();
 
         return response()->json(['message' => 'Task deleted successfully']);

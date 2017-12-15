@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Services\ActivityLogService;
 use App\Services\EncryptedStorageService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -38,6 +39,7 @@ class UserController extends Controller
             'is_active' => $request->boolean('is_active', true),
         ]);
 
+        ActivityLogService::log($request, 'user', 'create', "Menambahkan pengguna baru: {$user->name} ({$user->email}, Role: {$user->role})");
         return response()->json($user, 201);
     }
 
@@ -103,6 +105,7 @@ class UserController extends Controller
             return response()->json(['message' => 'User not found'], 404);
         }
 
+        ActivityLogService::log($request, 'user', 'update', "Memperbarui data pengguna: {$user->name} ({$user->email})");
         return response()->json($user);
     }
 
@@ -218,6 +221,7 @@ class UserController extends Controller
             return response()->json(['message' => 'Cannot delete your own account'], 403);
         }
 
+        ActivityLogService::log($request, 'user', 'delete', "Menghapus pengguna: {$user->name} ({$user->email})");
         $user->delete();
 
         return response()->json(['message' => 'User deleted successfully']);

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\HrisViolation;
 use App\Models\HrisViolationType;
 use App\Services\EncryptedStorageService;
+use App\Services\ActivityLogService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
@@ -177,6 +178,7 @@ class HrisViolationController extends Controller
             'notes' => $request->notes,
         ]);
 
+        ActivityLogService::log($request, 'hris_violation', 'create', "Menerbitkan surat peringatan/sanksi: {$violation->violation_type}");
         return response()->json($violation->load(['employee.user', 'issuer']), 201);
     }
 
@@ -267,6 +269,7 @@ class HrisViolationController extends Controller
         }
 
         $viol->delete();
+        ActivityLogService::log($request, 'hris_violation', 'delete', "Menghapus data sanksi / SP: {$viol->violation_type}");
         return response()->json(['message' => 'Data sanksi / surat peringatan berhasil dihapus.']);
     }
 

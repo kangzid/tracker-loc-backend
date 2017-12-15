@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Geofence;
+use App\Services\ActivityLogService;
 use App\Services\GeofenceService;
 use Illuminate\Http\Request;
 
@@ -49,6 +50,7 @@ class GeofenceController extends Controller
         // Clear cached geofences for this admin
         $this->geofenceService->clearCache($request->user()->id, $geofence->type);
 
+        ActivityLogService::log($request, 'geofence', 'create', "Membuat area geofence: {$geofence->name} (Radius {$geofence->radius}m)");
         return response()->json($geofence, 201);
     }
 
@@ -60,6 +62,7 @@ class GeofenceController extends Controller
 
         $adminId = $request->user()->id;
         $geofence = Geofence::where('admin_id', $adminId)->findOrFail($id);
+        ActivityLogService::log($request, 'geofence', 'update', "Memperbarui geofence: {$geofence->name} (Radius {$geofence->radius}m)");
         return response()->json($geofence);
     }
 
@@ -94,6 +97,7 @@ class GeofenceController extends Controller
         $geofence = Geofence::where('admin_id', $adminId)->findOrFail($id);
         
         $type = $geofence->type;
+        ActivityLogService::log($request, 'geofence', 'delete', "Menghapus geofence: {$geofence->name}");
         $geofence->delete();
 
         // Clear cache for deleted geofence

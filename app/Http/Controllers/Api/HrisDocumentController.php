@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\HrisDocument;
 use App\Services\EncryptedStorageService;
+use App\Services\ActivityLogService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
 
@@ -142,6 +143,7 @@ class HrisDocumentController extends Controller
             'notes' => $request->notes,
         ]);
 
+        ActivityLogService::log($request, 'hris_document', 'create', "Mengunggah dokumen brankas: {$doc->title}");
         return response()->json($doc->load(['employee.user', 'verifier']), 201);
     }
 
@@ -235,6 +237,7 @@ class HrisDocumentController extends Controller
 
         $doc->save();
 
+        ActivityLogService::log($request, 'hris_document', 'update', "Memperbarui dokumen brankas: {$doc->title}");
         return response()->json($doc->load(['employee.user', 'verifier']));
     }
 
@@ -290,6 +293,7 @@ class HrisDocumentController extends Controller
         }
 
         $doc->delete();
+        ActivityLogService::log($request, 'hris_document', 'delete', "Menghapus dokumen brankas: {$doc->title}");
         return response()->json(['message' => 'Dokumen berhasil dihapus.']);
     }
 }

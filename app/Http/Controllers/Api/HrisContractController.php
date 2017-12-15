@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\HrisContract;
+use App\Services\ActivityLogService;
 use App\Models\Employee;
 use App\Models\HrisEmployeeSalary;
 use App\Models\HrisEmployeeAllowance;

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Employee;
+use App\Services\ActivityLogService;
 use App\Services\EncryptedStorageService;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -182,6 +183,7 @@ class EmployeeController extends Controller
 
         $employee->update($updateFields);
 
+        ActivityLogService::log($request, 'employee', 'update', "Memperbarui data karyawan: {$employee->user->name} ({$employee->employee_id})");
         return response()->json($employee->load('user'));
     }
 
@@ -361,6 +363,7 @@ public function destroy(Request $request, $id)
         if ($user && $user->photo_path && $user->photo_path !== $employee->photo_path) {
             EncryptedStorageService::deleteFile($user->photo_path);
         }
+        ActivityLogService::log($request, 'employee', 'delete', "Menghapus data karyawan: " . ($employee->user->name ?? $employee->employee_id));
         $employee->delete();
         if ($user) $user->delete();
 

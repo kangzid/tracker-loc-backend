@@ -124,17 +124,44 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/vehicles/{id}/regenerate-token', [VehicleController::class, 'regenerateToken']);
     Route::get('/vehicles/{id}/token', [VehicleController::class, 'getToken']);
 
+        // Activity & Audit Logs
+    Route::get('/activity-logs/recent', [\App\Http\Controllers\Api\ActivityLogController::class, 'recent']);
+    Route::get('/activity-logs', [\App\Http\Controllers\Api\ActivityLogController::class, 'index']);
+
     Route::get('/dashboard/stats', function (Request $request) {
         if (!$request->user()->isAdmin()) return response()->json(['message' => 'Unauthorized'], 403);
         $adminId = $request->user()->id;
+        $startOfMonth = now()->startOfMonth();
+
+        $totalEmployees = \App\Models\Employee::where('admin_id', $adminId)->count();
+        $employeesLastMonth = \App\Models\Employee::where('admin_id', $adminId)
+            ->where('created_at', '<', $startOfMonth)
+            ->count();
+
+        $totalVehicles = \App\Models\Vehicle::where('admin_id', $adminId)->count();
+        $vehiclesLastMonth = \App\Models\Vehicle::where('admin_id', $adminId)
+            ->where('created_at', '<', $startOfMonth)
+            ->count();
+
+        $todayAttendances = \App\Models\Attendance::whereDate('date', today())
+            ->whereHas('employee', fn($q) => $q->where('admin_id', $adminId))
+            ->count();
+        $yesterdayAttendances = \App\Models\Attendance::whereDate('date', today()->subDay())
+            ->whereHas('employee', fn($q) => $q->where('admin_id', $adminId))
+            ->count();
+
         return response()->json([
-            'total_employees' => \App\Models\Employee::where('admin_id', $adminId)->count(),
+            'total_employees' => $totalEmployees,
+            'employees_last_month' => $employeesLastMonth,
             'active_employees' => \App\Models\Employee::where('admin_id', $adminId)->whereHas('user', fn($q) => $q->where('is_active', true))->count(),
-            'total_vehicles' => \App\Models\Vehicle::where('admin_id', $adminId)->count(),
+            'total_vehicles' => $totalVehicles,
+            'vehicles_last_month' => $vehiclesLastMonth,
             'active_vehicles' => \App\Models\Vehicle::where('admin_id', $adminId)->where('is_active', true)->count(),
-            'today_attendances' => \App\Models\Attendance::whereDate('date', today())->whereHas('employee', fn($q) => $q->where('admin_id', $adminId))->count(),
+            'today_attendances' => $todayAttendances,
+            'yesterday_attendances' => $yesterdayAttendances,
             'pending_tasks' => \App\Models\Task::where('admin_id', $adminId)->where('status', 'pending')->count(),
             'in_progress_tasks' => \App\Models\Task::where('admin_id', $adminId)->where('status', 'in_progress')->count(),
+            'completed_tasks' => \App\Models\Task::where('admin_id', $adminId)->where('status', 'completed')->count(),
         ]);
     });
 
@@ -191,12 +218,17 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/hris/payroll/settings', [\App\Http\Controllers\Api\HrisPayrollSettingController::class, 'getSettings']);
         Route::post('/hris/payroll/settings', [\App\Http\Controllers\Api\HrisPayrollSettingController::class, 'saveSettings']);
         Route::get('/payrolls', [App\Http\Controllers\Api\HrisPayrollController::class, 'index']);
+        Route::get('/hris/payrolls', [App\Http\Controllers\Api\HrisPayrollController::class, 'index']);
         Route::post('/payrolls/generate-monthly', [App\Http\Controllers\Api\HrisPayrollController::class, 'generateMonthly']);
         Route::post('/hris/payrolls/generate-monthly', [App\Http\Controllers\Api\HrisPayrollController::class, 'generateMonthly']);
         Route::post('/payrolls/generate-daily', [App\Http\Controllers\Api\HrisPayrollController::class, 'generateDaily']);
+        Route::post('/hris/payrolls/generate-daily', [App\Http\Controllers\Api\HrisPayrollController::class, 'generateDaily']);
         Route::get('/payrolls/{id}/slips', [App\Http\Controllers\Api\HrisPayrollController::class, 'slips']);
+        Route::get('/hris/payrolls/{id}/slips', [App\Http\Controllers\Api\HrisPayrollController::class, 'slips']);
         Route::post('/payrolls/{id}/publish', [App\Http\Controllers\Api\HrisPayrollController::class, 'publish']);
+        Route::post('/hris/payrolls/{id}/publish', [App\Http\Controllers\Api\HrisPayrollController::class, 'publish']);
         Route::delete('/payrolls/{id}', [App\Http\Controllers\Api\HrisPayrollController::class, 'destroy']);
+        Route::delete('/hris/payrolls/{id}', [App\Http\Controllers\Api\HrisPayrollController::class, 'destroy']);
 
         // 2. Gaji Pokok
         Route::get('/salaries', [App\Http\Controllers\Api\HrisSalaryController::class, 'index']);

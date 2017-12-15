@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\HrisLoan;
+use App\Services\ActivityLogService;
 use App\Models\HrisLoanPayment;
 use App\Models\Employee;
 use Illuminate\Http\Request;

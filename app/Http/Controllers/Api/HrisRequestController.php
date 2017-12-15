@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\HrisRequest;
+use App\Services\ActivityLogService;
 use App\Models\HrisLeaveType;
 use App\Models\HrisRequestPolicy;
 use App\Models\HrisEmployeeLeaveBalance;
@@ -204,6 +205,8 @@ class HrisRequestController extends Controller
             $this->deductLeaveQuota($hrisReq, $tenantId);
         }
 
+        $empName = $hrisReq->employee && $hrisReq->employee->user ? $hrisReq->employee->user->name : "Karyawan #{$hrisReq->employee_id}";
+        ActivityLogService::log($request, 'hris_request', 'create', "Mengajukan/Membuat {$hrisReq->request_type} untuk {$empName} ({$hrisReq->days_count} hari)");
         return response()->json($hrisReq->load(['employee.user', 'leaveType', 'approver']), 201);
     }
 
@@ -244,6 +247,8 @@ class HrisRequestController extends Controller
         // 2. Synchronize to attendances calendar & records
         $this->syncApprovedRequestToAttendance($hrisReq, $tenantId);
 
+        $empName = $hrisReq->employee && $hrisReq->employee->user ? $hrisReq->employee->user->name : "Karyawan #{$hrisReq->employee_id}";
+        ActivityLogService::log($request, 'hris_request', 'approval', "Menyetujui permohonan {$hrisReq->request_type} untuk {$empName} ({$hrisReq->code})");
         return response()->json([
             'message' => 'Permohonan berhasil disetujui.',
             'data' => $hrisReq->load(['employee.user', 'leaveType', 'approver'])
@@ -269,6 +274,8 @@ class HrisRequestController extends Controller
             $this->restoreLeaveQuota($hrisReq, $tenantId);
         }
 
+        $empName = $hrisReq->employee && $hrisReq->employee->user ? $hrisReq->employee->user->name : "Karyawan #{$hrisReq->employee_id}";
+        ActivityLogService::log($request, 'hris_request', 'reject', "Menolak permohonan {$hrisReq->request_type} untuk {$empName} ({$hrisReq->code})");
         return response()->json([
             'message' => 'Permohonan ditolak.',
             'data' => $hrisReq->load(['employee.user', 'leaveType', 'approver'])
@@ -293,6 +300,8 @@ class HrisRequestController extends Controller
             }
         }
 
+        $empName = $hrisReq->employee && $hrisReq->employee->user ? $hrisReq->employee->user->name : "Karyawan #{$hrisReq->employee_id}";
+        ActivityLogService::log($request, 'hris_request', 'delete', "Menghapus permohonan {$hrisReq->request_type} ({$hrisReq->code}) milik {$empName}");
         $hrisReq->delete();
 
         return response()->json(['message' => 'Data permohonan berhasil dihapus.']);

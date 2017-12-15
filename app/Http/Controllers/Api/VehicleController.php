@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\Vehicle;
+use App\Services\ActivityLogService;
 use App\Models\Location;
 use App\Events\LocationUpdated;
 use Illuminate\Http\Request;
@@ -74,6 +75,7 @@ class VehicleController extends Controller
         $vehicle = Vehicle::with('latestLocation')
             ->where('admin_id', $adminId)
             ->findOrFail($id);
+        ActivityLogService::log($request, 'vehicle', 'update', "Memperbarui data kendaraan: {$vehicle->name} ({$vehicle->license_plate})");
         return response()->json($vehicle);
     }
 
@@ -126,6 +128,7 @@ class VehicleController extends Controller
             ->delete();
 
         // Kemudian hapus vehicle-nya
+        ActivityLogService::log($request, 'vehicle', 'delete', "Menghapus kendaraan: {$vehicle->name} ({$vehicle->license_plate})");
         $vehicle->delete();
 
         return response()->json(['message' => 'Vehicle and all location history deleted successfully']);

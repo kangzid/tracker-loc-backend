@@ -8,6 +8,7 @@ use App\Models\HrisComplianceDocType;
 use App\Models\Employee;
 use App\Models\Vehicle;
 use App\Services\EncryptedStorageService;
+use App\Services\ActivityLogService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Validator;
@@ -170,6 +171,7 @@ class HrisComplianceController extends Controller
             'notes' => $request->notes,
         ]);
 
+        ActivityLogService::log($request, 'hris_compliance', 'create', "Menambahkan dokumen legalitas/kepatuhan: {$item->doc_name}");
         return response()->json($item->load(['employee.user', 'vehicle']), 201);
     }
 
@@ -247,6 +249,7 @@ class HrisComplianceController extends Controller
         $item->status = $item->calculateCurrentStatus();
         $item->save();
 
+        ActivityLogService::log($request, 'hris_compliance', 'renew', "Memperpanjang masa berlaku legalitas: {$item->doc_name}");
         return response()->json($item->load(['employee.user', 'vehicle']));
     }
 
@@ -323,6 +326,7 @@ class HrisComplianceController extends Controller
         }
 
         $item->delete();
+        ActivityLogService::log($request, 'hris_compliance', 'delete', "Menghapus dokumen legalitas: {$item->doc_name}");
         return response()->json(['message' => 'Dokumen legalitas berhasil dihapus.']);
     }
 

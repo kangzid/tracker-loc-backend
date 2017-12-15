@@ -3,8 +3,10 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
 use App\Models\HrisPayroll;
+use App\Services\ActivityLogService;
 use App\Models\HrisPayslip;
 use App\Models\HrisOvertime;
 use App\Models\HrisClaim;
@@ -306,6 +308,7 @@ class HrisPayrollController extends Controller
             }
 
             $payroll->update(['total_amount' => $totalAmount]);
+            ActivityLogService::log($request, 'hris_payroll', 'create', "Generate batch payroll bulanan: {$batchName} ({$code}) - Total: Rp " . number_format($totalAmount, 0, ',', '.'));
 
             return response()->json([
                 'message' => 'Payroll bulanan berhasil digenerate!',
@@ -419,6 +422,7 @@ class HrisPayrollController extends Controller
             ->firstOrFail();
 
         $payroll->update(['status' => 'published']);
+        ActivityLogService::log($request, 'hris_payroll', 'update', "Mempublikasikan (Publish) slip gaji batch: {$payroll->batch_name} ({$payroll->code})");
 
         // 1. Process active loan deductions
         foreach ($payroll->payslips as $slip) {
@@ -491,16 +495,17 @@ class HrisPayrollController extends Controller
             $html = $this->renderProfessionalBatchReportHtml($payroll);
         }
 
-        // Ensure auto-print is included if requested
-        if (!str_contains($html, 'window.print()')) {
-            $html = str_replace('</body>', "<script>window.addEventListener('DOMContentLoaded', function() { setTimeout(function() { window.print(); }, 400); });</script></body>", $html);
+        $filename = "Laporan_Batch_Payroll_{$payroll->code}.pdf";
+
+        $pdf = Pdf::loadHTML($html)
+            ->setPaper('a4', 'landscape')
+            ->setOption(['isRemoteEnabled' => true, 'defaultFont' => 'sans-serif']);
+
+        if ($request->query('stream') === '1' || $request->query('view') === '1') {
+            return $pdf->stream($filename);
         }
 
-        return response($html, 200, [
-            'Content-Type' => 'text/html; charset=utf-8',
-            'Content-Disposition' => 'inline; filename="Laporan_Batch_Payroll_' . $payroll->code . '.html"',
-            'Cache-Control' => 'no-cache, no-store, must-revalidate',
-        ]);
+        return $pdf->download($filename);
     }
 
     public function downloadIndividualPayslipPdf($id, Request $request)
@@ -517,15 +522,20 @@ class HrisPayrollController extends Controller
 
         $html = $this->renderProfessionalPayslipHtml($slip);
 
-        $empName = str_replace(' ', '_', $slip->employee?->user?->name ?: 'Karyawan');
+        $empName = preg_replace('/[^A-Za-z0-9_\-]/', '_', $slip->employee?->user?->name ?: 'Karyawan');
         $code = $slip->payroll?->code ?: 'SLIP';
-        $filename = "Slip_Gaji_{$code}_{$empName}.html";
+        $filename = "Slip_Gaji_{$code}_{$empName}.pdf";
 
-        return response($html, 200, [
-            'Content-Type' => 'text/html; charset=utf-8',
-            'Content-Disposition' => 'inline; filename="' . $filename . '"',
-            'Cache-Control' => 'no-cache, no-store, must-revalidate',
-        ]);
+        // Generate real binary PDF with DomPDF
+        $pdf = Pdf::loadHTML($html)
+            ->setPaper('a4', 'portrait')
+            ->setOption(['isRemoteEnabled' => true, 'defaultFont' => 'sans-serif']);
+
+        if ($request->query('stream') === '1' || $request->query('view') === '1') {
+            return $pdf->stream($filename);
+        }
+
+        return $pdf->download($filename);
     }
 
     public function destroy($id, Request $request)
@@ -540,6 +550,7 @@ class HrisPayrollController extends Controller
         }
 
         $payroll->payslips()->delete();
+        ActivityLogService::log($request, 'hris_payroll', 'delete', "Menghapus batch payroll: {$payroll->batch_name} ({$payroll->code})");
         $payroll->delete();
 
         return response()->json(['message' => 'Batch slip gaji dan dokumen terenkripsi berhasil dihapus bersih.']);
@@ -578,7 +589,7 @@ class HrisPayrollController extends Controller
         return trim($terbilang);
     }
 
-        private function renderProfessionalPayslipHtml(HrisPayslip $slip): string
+            private function renderProfessionalPayslipHtml(HrisPayslip $slip): string
     {
         $emp = $slip->employee;
         $user = $emp ? $emp->user : null;
@@ -623,169 +634,184 @@ class HrisPayrollController extends Controller
         $totalDedFmt = $this->formatNumber($totalDed);
         $netSalaryFmt = $this->formatNumber($netSalary);
 
-        $adjAddRow = $adjAdd > 0 ? "<div class=\"item-row\"><span class=\"item-name\">Penyesuaian (+)</span><span class=\"item-amt\">Rp {$adjAddFmt}</span></div>" : "";
-        $loanRow = $loanDed > 0 ? "<div class=\"item-row\"><span class=\"item-name\">Potongan Kasbon / Pinjaman</span><span class=\"item-amt\" style=\"color: #b91c1c;\">- Rp {$loanDedFmt}</span></div>" : "";
-        $absenceRow = $absenceDed > 0 ? "<div class=\"item-row\"><span class=\"item-name\">Potongan Kehadiran (Unpaid)</span><span class=\"item-amt\" style=\"color: #b91c1c;\">- Rp {$absenceDedFmt}</span></div>" : "";
-        $adjDedRow = $adjDed > 0 ? "<div class=\"item-row\"><span class=\"item-name\">Penyesuaian (-)</span><span class=\"item-amt\" style=\"color: #b91c1c;\">- Rp {$adjDedFmt}</span></div>" : "";
+        $adjAddRow = $adjAdd > 0 ? "<tr><td style='padding: 5px 8px;'>Penyesuaian (+)</td><td style='padding: 5px 8px; text-align: right; font-family: monospace;'>Rp {$adjAddFmt}</td></tr>" : "";
+        $loanRow = $loanDed > 0 ? "<tr><td style='padding: 5px 8px;'>Potongan Pinjaman / Kasbon</td><td style='padding: 5px 8px; text-align: right; font-family: monospace;'>Rp {$loanDedFmt}</td></tr>" : "";
+        $absenceRow = $absenceDed > 0 ? "<tr><td style='padding: 5px 8px;'>Potongan Kehadiran (Unpaid)</td><td style='padding: 5px 8px; text-align: right; font-family: monospace;'>Rp {$absenceDedFmt}</td></tr>" : "";
+        $adjDedRow = $adjDed > 0 ? "<tr><td style='padding: 5px 8px;'>Penyesuaian (-)</td><td style='padding: 5px 8px; text-align: right; font-family: monospace;'>Rp {$adjDedFmt}</td></tr>" : "";
 
         return <<<HTML
 <!DOCTYPE html>
 <html lang="id">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Slip Gaji - {$empId} - {$empName}</title>
     <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif; }
-        body { background: #f1f5f9; padding: 24px 12px; color: #1e293b; }
-        .payslip-card { max-width: 780px; margin: 0 auto; background: #ffffff; padding: 36px 40px; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.06); border: 1px solid #e2e8f0; }
-        .company-header { display: flex; align-items: center; justify-content: space-between; border-bottom: 3px double #0f172a; padding-bottom: 16px; margin-bottom: 20px; }
-        .company-title { font-size: 18px; font-weight: 800; color: #0f172a; letter-spacing: -0.5px; text-transform: uppercase; }
-        .company-sub { font-size: 11px; color: #64748b; margin-top: 2px; }
-        .confidential-badge { display: inline-block; background: #fee2e2; color: #b91c1c; font-weight: 800; font-size: 10px; padding: 3px 8px; border-radius: 4px; letter-spacing: 0.5px; }
-        .doc-title { text-align: center; margin: 16px 0; font-size: 16px; font-weight: 800; letter-spacing: 1px; color: #0f172a; text-transform: uppercase; }
-        .meta-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 24px; background: #f8fafc; padding: 14px 18px; border-radius: 8px; border: 1px solid #e2e8f0; margin-bottom: 24px; font-size: 12px; }
-        .meta-row { display: flex; justify-content: space-between; }
-        .meta-label { color: #64748b; font-weight: 500; }
-        .meta-val { font-weight: 700; color: #0f172a; }
-        .table-container { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 24px; }
-        .section-box { border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; }
-        .section-header { background: #f8fafc; padding: 10px 14px; font-size: 12px; font-weight: 800; color: #0f172a; border-bottom: 1px solid #e2e8f0; text-transform: uppercase; letter-spacing: 0.5px; }
-        .item-list { padding: 8px 14px; font-size: 12px; }
-        .item-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px dashed #f1f5f9; }
-        .item-row:last-child { border-bottom: none; }
-        .item-name { color: #334155; }
-        .item-amt { font-family: 'Courier New', monospace; font-weight: 700; color: #0f172a; }
-        .section-total { background: #f8fafc; padding: 8px 14px; font-size: 12px; font-weight: 800; display: flex; justify-content: space-between; border-top: 1px solid #e2e8f0; }
-        .thp-container { background: #0f172a; color: #ffffff; padding: 16px 20px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 24px; }
-        .thp-label { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; opacity: 0.9; }
-        .thp-terbilang { font-size: 11px; font-style: italic; opacity: 0.8; margin-top: 3px; }
-        .thp-val { font-size: 22px; font-weight: 900; font-family: 'Courier New', monospace; color: #34d399; }
-        .signature-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 30px; text-align: center; font-size: 11px; margin-top: 24px; }
-        .sig-space { height: 50px; }
-        .sig-name { font-weight: 700; text-decoration: underline; }
-        .print-btn { display: block; width: 100%; max-width: 220px; margin: 20px auto 0; padding: 12px 20px; background: #2563eb; color: #ffffff; text-align: center; border: none; border-radius: 8px; font-size: 13px; font-weight: 700; cursor: pointer; text-decoration: none; }
-        @media print {
-            body { background: #ffffff; padding: 0; }
-            .payslip-card { box-shadow: none; border: none; padding: 0; width: 100%; max-width: 100%; }
-            .print-btn { display: none; }
-        }
+        @page { size: A4 portrait; margin: 15mm; }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; }
+        body { background: #ffffff; color: #111827; font-size: 11px; line-height: 1.4; padding: 10px; }
+        .document-container { max-width: 720px; margin: 0 auto; border: 1px solid #d1d5db; padding: 24px 28px; }
+        .header-table { width: 100%; border-bottom: 2px solid #111827; padding-bottom: 12px; margin-bottom: 16px; }
+        .company-name { font-size: 16px; font-weight: bold; text-transform: uppercase; letter-spacing: 0.5px; color: #111827; }
+        .company-meta { font-size: 10px; color: #4b5563; margin-top: 2px; }
+        .doc-title-block { text-align: center; margin: 14px 0 16px 0; }
+        .doc-title { font-size: 14px; font-weight: bold; text-transform: uppercase; letter-spacing: 1.5px; border-bottom: 1px solid #111827; display: inline-block; padding-bottom: 2px; }
+        .meta-table { width: 100%; border-collapse: collapse; margin-bottom: 18px; font-size: 11px; background: #f9fafb; border: 1px solid #e5e7eb; }
+        .meta-table td { padding: 6px 10px; border: 1px solid #e5e7eb; }
+        .meta-label { font-weight: 600; color: #374151; width: 18%; }
+        .meta-value { color: #111827; width: 32%; }
+        .components-table { width: 100%; border-collapse: collapse; margin-bottom: 18px; }
+        .components-table td { vertical-align: top; width: 50%; padding: 0 6px; }
+        .components-table td:first-child { padding-left: 0; }
+        .components-table td:last-child { padding-right: 0; }
+        .section-box { border: 1px solid #d1d5db; border-radius: 2px; }
+        .section-title { background: #f3f4f6; padding: 6px 8px; font-weight: bold; font-size: 11px; text-transform: uppercase; border-bottom: 1px solid #d1d5db; color: #1f2937; }
+        .inner-table { width: 100%; border-collapse: collapse; font-size: 11px; }
+        .inner-table td { border-bottom: 1px solid #f3f4f6; }
+        .subtotal-row { background: #f9fafb; font-weight: bold; border-top: 1px solid #d1d5db; }
+        .thp-block { border: 2px solid #111827; padding: 12px 16px; margin-bottom: 22px; background: #fafafa; }
+        .thp-table { width: 100%; border-collapse: collapse; }
+        .thp-title { font-size: 11px; font-weight: bold; text-transform: uppercase; letter-spacing: 0.5px; color: #1f2937; }
+        .thp-amount { font-size: 16px; font-weight: bold; font-family: monospace; text-align: right; color: #111827; }
+        .thp-words { font-size: 10px; color: #4b5563; font-style: italic; margin-top: 4px; }
+        .signature-table { width: 100%; margin-top: 20px; font-size: 11px; border-collapse: collapse; }
+        .signature-table td { width: 50%; text-align: center; vertical-align: top; }
+        .sig-line { width: 160px; margin: 55px auto 4px auto; border-top: 1px solid #111827; }
+        .footer-note { margin-top: 24px; font-size: 9px; color: #6b7280; text-align: center; border-top: 1px dashed #d1d5db; padding-top: 8px; }
     </style>
 </head>
 <body>
+<div class="document-container">
+    <table class="header-table">
+        <tr>
+            <td style="vertical-align: middle;">
+                <div class="company-name">PT MAJU SEJAHTERA BERSAMA</div>
+                <div class="company-meta">Human Resource Information System & Payroll Division</div>
+                <div class="company-meta">Jl. Pemuda No. 108, Jakarta Pusat &bull; support@majusejahtera.com</div>
+            </td>
+            <td style="text-align: right; vertical-align: middle;">
+                <div style="font-size: 9px; font-weight: bold; border: 1px solid #111827; padding: 3px 8px; display: inline-block; text-transform: uppercase;">RAHASIA / CONFIDENTIAL</div>
+                <div style="font-size: 10px; color: #4b5563; margin-top: 5px;">Ref: <b>{$batchCode}</b></div>
+            </td>
+        </tr>
+    </table>
 
-<div class="payslip-card">
-    <div class="company-header">
-        <div>
-            <div class="company-title">PT MAJU SEJAHTERA BERSAMA</div>
-            <div class="company-sub">Sistem Manajemen Operasional & Human Resource Information System</div>
-            <div class="company-sub">Jl. Pemuda No. 108, Jakarta Pusat &bull; support@majusejahtera.com</div>
-        </div>
-        <div style="text-align: right;">
-            <span class="confidential-badge">CONFIDENTIAL</span>
-            <div style="font-size: 10px; color: #64748b; margin-top: 4px;">Kode: <b>{$batchCode}</b></div>
-        </div>
+    <div class="doc-title-block">
+        <div class="doc-title">SLIP GAJI KARYAWAN</div>
     </div>
 
-    <div class="doc-title">SLIP GAJI KARYAWAN</div>
+    <table class="meta-table">
+        <tr>
+            <td class="meta-label">Nama Karyawan</td>
+            <td class="meta-value"><b>{$empName}</b></td>
+            <td class="meta-label">ID Karyawan</td>
+            <td class="meta-value">{$empId}</td>
+        </tr>
+        <tr>
+            <td class="meta-label">Departemen</td>
+            <td class="meta-value">{$empDept}</td>
+            <td class="meta-label">Jabatan</td>
+            <td class="meta-value">{$empPos}</td>
+        </tr>
+        <tr>
+            <td class="meta-label">Periode Gaji</td>
+            <td class="meta-value">{$periodText}</td>
+            <td class="meta-label">Tanggal Cetak</td>
+            <td class="meta-value">{$printDate}</td>
+        </tr>
+    </table>
 
-    <div class="meta-grid">
-        <div class="meta-row"><span class="meta-label">Nama Karyawan:</span><span class="meta-val">{$empName}</span></div>
-        <div class="meta-row"><span class="meta-label">ID Karyawan:</span><span class="meta-val">{$empId}</span></div>
-        <div class="meta-row"><span class="meta-label">Departemen:</span><span class="meta-val">{$empDept}</span></div>
-        <div class="meta-row"><span class="meta-label">Jabatan:</span><span class="meta-val">{$empPos}</span></div>
-        <div class="meta-row"><span class="meta-label">Periode Gaji:</span><span class="meta-val">{$periodText}</span></div>
-        <div class="meta-row"><span class="meta-label">Tanggal Cetak:</span><span class="meta-val">{$printDate}</span></div>
+    <table class="components-table">
+        <tr>
+            <td>
+                <div class="section-box">
+                    <div class="section-title">A. PENGHASILAN (EARNINGS)</div>
+                    <table class="inner-table">
+                        <tr>
+                            <td style="padding: 5px 8px;">Gaji Pokok</td>
+                            <td style="padding: 5px 8px; text-align: right; font-family: monospace;">Rp {$basicFmt}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 5px 8px;">Tunjangan Tetap</td>
+                            <td style="padding: 5px 8px; text-align: right; font-family: monospace;">Rp {$allowancesFmt}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 5px 8px;">Upah Lembur</td>
+                            <td style="padding: 5px 8px; text-align: right; font-family: monospace;">Rp {$overtimeFmt}</td>
+                        </tr>
+                        {$adjAddRow}
+                        <tr class="subtotal-row">
+                            <td style="padding: 6px 8px;">Total Penghasilan Kotor</td>
+                            <td style="padding: 6px 8px; text-align: right; font-family: monospace;">Rp {$totalGrossFmt}</td>
+                        </tr>
+                    </table>
+                </div>
+            </td>
+            <td>
+                <div class="section-box">
+                    <div class="section-title">B. POTONGAN (DEDUCTIONS)</div>
+                    <table class="inner-table">
+                        <tr>
+                            <td style="padding: 5px 8px;">BPJS Kesehatan</td>
+                            <td style="padding: 5px 8px; text-align: right; font-family: monospace;">Rp {$bpjsKesFmt}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 5px 8px;">BPJS Ketenagakerjaan</td>
+                            <td style="padding: 5px 8px; text-align: right; font-family: monospace;">Rp {$bpjsTkFmt}</td>
+                        </tr>
+                        {$loanRow}
+                        {$absenceRow}
+                        {$adjDedRow}
+                        <tr class="subtotal-row">
+                            <td style="padding: 6px 8px;">Total Potongan</td>
+                            <td style="padding: 6px 8px; text-align: right; font-family: monospace;">Rp {$totalDedFmt}</td>
+                        </tr>
+                    </table>
+                </div>
+            </td>
+        </tr>
+    </table>
+
+    <div class="thp-block">
+        <table class="thp-table">
+            <tr>
+                <td style="vertical-align: middle;">
+                    <div class="thp-title">GAJI BERSIH (TAKE HOME PAY)</div>
+                    <div class="thp-words">Terbilang: {$terbilangText}</div>
+                </td>
+                <td style="vertical-align: middle; text-align: right;">
+                    <div class="thp-amount">Rp {$netSalaryFmt}</div>
+                </td>
+            </tr>
+        </table>
     </div>
 
-    <div class="table-container">
-        <!-- PENGHASILAN -->
-        <div class="section-box">
-            <div class="section-header" style="color: #047857;">Komponen Penghasilan (+)</div>
-            <div class="item-list">
-                <div class="item-row">
-                    <span class="item-name">Gaji Pokok</span>
-                    <span class="item-amt">Rp {$basicFmt}</span>
-                </div>
-                <div class="item-row">
-                    <span class="item-name">Tunjangan Tetap</span>
-                    <span class="item-amt">Rp {$allowancesFmt}</span>
-                </div>
-                <div class="item-row">
-                    <span class="item-name">Upah Lembur</span>
-                    <span class="item-amt">Rp {$overtimeFmt}</span>
-                </div>
-                {$adjAddRow}
-            </div>
-            <div class="section-total">
-                <span>Total Penghasilan Kotor:</span>
-                <span class="item-amt" style="color: #047857;">Rp {$totalGrossFmt}</span>
-            </div>
-        </div>
+    <table class="signature-table">
+        <tr>
+            <td>
+                <div>Penerima,</div>
+                <div class="sig-line"></div>
+                <div style="font-weight: bold;">{$empName}</div>
+                <div style="font-size: 10px; color: #4b5563;">Karyawan</div>
+            </td>
+            <td>
+                <div>Disetujui Oleh,</div>
+                <div class="sig-line"></div>
+                <div style="font-weight: bold;">Finance & HRD Dept.</div>
+                <div style="font-size: 10px; color: #4b5563;">PT Maju Sejahtera Bersama</div>
+            </td>
+        </tr>
+    </table>
 
-        <!-- POTONGAN -->
-        <div class="section-box">
-            <div class="section-header" style="color: #b91c1c;">Komponen Potongan (-)</div>
-            <div class="item-list">
-                {$loanRow}
-                {$absenceRow}
-                <div class="item-row">
-                    <span class="item-name">BPJS Kesehatan</span>
-                    <span class="item-amt" style="color: #b91c1c;">- Rp {$bpjsKesFmt}</span>
-                </div>
-                <div class="item-row">
-                    <span class="item-name">BPJS Ketenagakerjaan</span>
-                    <span class="item-amt" style="color: #b91c1c;">- Rp {$bpjsTkFmt}</span>
-                </div>
-                {$adjDedRow}
-            </div>
-            <div class="section-total">
-                <span>Total Potongan:</span>
-                <span class="item-amt" style="color: #b91c1c;">- Rp {$totalDedFmt}</span>
-            </div>
-        </div>
+    <div class="footer-note">
+        Dokumen ini dibuat otomatis secara digital oleh Sistem NATRA Enterprise HRIS dan sah tanpa tanda tangan basah jika dicetak.
     </div>
-
-    <div class="thp-container">
-        <div>
-            <div class="thp-label">Gaji Bersih Diterima (Take Home Pay)</div>
-            <div class="thp-terbilang">Terbilang: {$terbilangText}</div>
-        </div>
-        <div class="thp-val">Rp {$netSalaryFmt}</div>
-    </div>
-
-    <div class="signature-grid">
-        <div>
-            <p>Penerima,</p>
-            <div class="sig-space"></div>
-            <p class="sig-name">{$empName}</p>
-            <p style="font-size: 10px; color: #64748b;">Karyawan</p>
-        </div>
-        <div>
-            <p>Disetujui Oleh,</p>
-            <div class="sig-space"></div>
-            <p class="sig-name">HRD & Finance Dept.</p>
-            <p style="font-size: 10px; color: #64748b;">PT Maju Sejahtera Bersama</p>
-        </div>
-    </div>
-
-    <button onclick="window.print()" class="print-btn">🖨️ Cetak / Simpan PDF</button>
 </div>
-
-    <script>
-        window.addEventListener('DOMContentLoaded', function() {
-            var params = new URLSearchParams(window.location.search);
-            if (params.get('autoprint') === '1') {
-                setTimeout(function() { window.print(); }, 500);
-            }
-        });
-    </script>
 </body>
 </html>
 HTML;
     }
 
-            private function renderProfessionalBatchReportHtml(HrisPayroll $payroll): string
+        private function renderProfessionalBatchReportHtml(HrisPayroll $payroll): string
     {
         $slips = $payroll->payslips;
         $totalSlips = $slips->count();
@@ -793,7 +819,7 @@ HTML;
         $totalAmountFmt = $this->formatNumber($totalAmount);
         $batchCode = htmlspecialchars($payroll->code);
         $batchName = htmlspecialchars($payroll->batch_name ?: ('Periode ' . date('d/m/Y', strtotime($payroll->period_start)) . ' s/d ' . date('d/m/Y', strtotime($payroll->period_end))));
-        $status = htmlspecialchars($payroll->status);
+        $status = strtoupper(htmlspecialchars($payroll->status));
         $printDate = date('d F Y, H:i');
 
         $rowsHtml = '';
@@ -807,18 +833,23 @@ HTML;
             $overtime = $this->formatNumber((float)$s->overtime_pay);
             $loan = $this->formatNumber((float)$s->loan_deductions);
             $absence = $this->formatNumber((float)$s->absence_deductions);
+            $bpjs = $this->formatNumber((float)$s->bpjs_kesehatan + (float)$s->bpjs_ketenagakerjaan);
             $net = $this->formatNumber((float)$s->net_salary);
 
             $rowsHtml .= "
             <tr>
-                <td style=\"text-align: center;\">{$num}</td>
-                <td><b>{$empName}</b><br><span style=\"font-size: 10px; color: #64748b;\">{$empId} &bull; {$dept}</span></td>
-                <td style=\"text-align: right; font-family: monospace;\">Rp {$basic}</td>
-                <td style=\"text-align: right; font-family: monospace; color: #047857;\">+ Rp {$allowances}</td>
-                <td style=\"text-align: right; font-family: monospace; color: #047857;\">+ Rp {$overtime}</td>
-                <td style=\"text-align: right; font-family: monospace; color: #b91c1c;\">- Rp {$loan}</td>
-                <td style=\"text-align: right; font-family: monospace; color: #b91c1c;\">- Rp {$absence}</td>
-                <td style=\"text-align: right; font-family: monospace; font-weight: 800; color: #0f172a;\">Rp {$net}</td>
+                <td style='text-align: center; padding: 6px 8px; border: 1px solid #d1d5db;'>{$num}</td>
+                <td style='padding: 6px 8px; border: 1px solid #d1d5db;'>
+                    <div style='font-weight: bold; color: #111827;'>{$empName}</div>
+                    <div style='font-size: 9px; color: #4b5563;'>{$empId} &bull; {$dept}</div>
+                </td>
+                <td style='text-align: right; font-family: monospace; padding: 6px 8px; border: 1px solid #d1d5db;'>Rp {$basic}</td>
+                <td style='text-align: right; font-family: monospace; padding: 6px 8px; border: 1px solid #d1d5db;'>Rp {$allowances}</td>
+                <td style='text-align: right; font-family: monospace; padding: 6px 8px; border: 1px solid #d1d5db;'>Rp {$overtime}</td>
+                <td style='text-align: right; font-family: monospace; padding: 6px 8px; border: 1px solid #d1d5db;'>Rp {$bpjs}</td>
+                <td style='text-align: right; font-family: monospace; padding: 6px 8px; border: 1px solid #d1d5db;'>Rp {$loan}</td>
+                <td style='text-align: right; font-family: monospace; padding: 6px 8px; border: 1px solid #d1d5db;'>Rp {$absence}</td>
+                <td style='text-align: right; font-family: monospace; font-weight: bold; padding: 6px 8px; border: 1px solid #d1d5db; color: #111827;'>Rp {$net}</td>
             </tr>";
         }
 
@@ -829,57 +860,73 @@ HTML;
     <meta charset="UTF-8">
     <title>Rekapitulasi Payroll Batch - {$batchCode}</title>
     <style>
-        @page { size: landscape; margin: 10mm; }
-        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif; }
-        body { background: #f8fafc; padding: 24px 12px; color: #0f172a; }
-        .report-card { max-width: 1100px; margin: 0 auto; background: #ffffff; padding: 32px; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.06); border: 1px solid #e2e8f0; }
-        .header { display: flex; justify-content: space-between; border-bottom: 2px solid #0f172a; padding-bottom: 16px; margin-bottom: 20px; }
-        .title { font-size: 18px; font-weight: 800; text-transform: uppercase; }
-        .meta-box { background: #f1f5f9; padding: 12px 16px; border-radius: 8px; font-size: 12px; display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-bottom: 20px; }
-        table { width: 100%; border-collapse: collapse; font-size: 11px; margin-bottom: 20px; }
-        th { background: #f1f5f9; padding: 10px 8px; border: 1px solid #cbd5e1; text-align: left; font-weight: 700; }
-        td { padding: 8px; border: 1px solid #cbd5e1; vertical-align: middle; }
-        .total-box { background: #0f172a; color: #ffffff; padding: 14px 20px; border-radius: 8px; display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 700; }
-        .top-bar { display: flex; justify-content: flex-end; margin-bottom: 16px; gap: 10px; }
-        .btn-action { display: inline-flex; align-items: center; gap: 6px; padding: 10px 18px; background: #2563eb; color: #fff; text-decoration: none; border-radius: 8px; font-weight: 700; font-size: 13px; cursor: pointer; border: none; }
-        .btn-action:hover { background: #1d4ed8; }
-        @media print { 
-            .top-bar, .print-btn { display: none !important; } 
-            body { padding: 0; background: #fff; } 
-            .report-card { border: none; box-shadow: none; padding: 0; max-width: 100%; } 
-        }
+        @page { size: A4 landscape; margin: 12mm; }
+        * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; }
+        body { background: #ffffff; color: #111827; font-size: 10px; line-height: 1.3; padding: 5px; }
+        .document-container { max-width: 1050px; margin: 0 auto; border: 1px solid #d1d5db; padding: 20px 24px; }
+        .header-table { width: 100%; border-bottom: 2px solid #111827; padding-bottom: 10px; margin-bottom: 12px; }
+        .company-name { font-size: 15px; font-weight: bold; text-transform: uppercase; letter-spacing: 0.5px; color: #111827; }
+        .company-meta { font-size: 9px; color: #4b5563; margin-top: 1px; }
+        .doc-title-block { text-align: center; margin: 10px 0 14px 0; }
+        .doc-title { font-size: 13px; font-weight: bold; text-transform: uppercase; letter-spacing: 1px; border-bottom: 1px solid #111827; display: inline-block; padding-bottom: 2px; }
+        .meta-table { width: 100%; border-collapse: collapse; margin-bottom: 14px; font-size: 10px; background: #f9fafb; border: 1px solid #e5e7eb; }
+        .meta-table td { padding: 5px 8px; border: 1px solid #e5e7eb; }
+        .meta-label { font-weight: 600; color: #374151; width: 15%; }
+        .meta-value { color: #111827; width: 35%; }
+        table.data-table { width: 100%; border-collapse: collapse; font-size: 10px; margin-bottom: 14px; }
+        table.data-table th { background: #f3f4f6; padding: 6px 8px; border: 1px solid #d1d5db; font-weight: bold; text-align: left; text-transform: uppercase; color: #1f2937; }
+        .total-box { border: 2px solid #111827; background: #fafafa; padding: 10px 14px; margin-bottom: 16px; }
+        .total-table { width: 100%; border-collapse: collapse; }
+        .signature-table { width: 100%; margin-top: 16px; font-size: 10px; border-collapse: collapse; }
+        .signature-table td { width: 50%; text-align: center; vertical-align: top; }
+        .sig-line { width: 160px; margin: 45px auto 4px auto; border-top: 1px solid #111827; }
+        .footer-note { margin-top: 16px; font-size: 8.5px; color: #6b7280; text-align: center; border-top: 1px dashed #d1d5db; padding-top: 6px; }
     </style>
 </head>
 <body>
-<div class="report-card">
-    <div class="top-bar">
-        <button onclick="window.print()" class="btn-action">🖨️ Simpan PDF / Cetak Laporan</button>
+<div class="document-container">
+    <table class="header-table">
+        <tr>
+            <td style="vertical-align: middle;">
+                <div class="company-name">PT MAJU SEJAHTERA BERSAMA</div>
+                <div class="company-meta">Laporan Rekapitulasi Pembayaran Gaji Karyawan (Payroll Batch Report)</div>
+                <div class="company-meta">Jl. Pemuda No. 108, Jakarta Pusat &bull; support@majusejahtera.com</div>
+            </td>
+            <td style="text-align: right; vertical-align: middle;">
+                <div style="font-size: 9px; font-weight: bold; border: 1px solid #111827; padding: 3px 8px; display: inline-block; text-transform: uppercase;">DOKUMEN RESMI FINANSIAL</div>
+                <div style="font-size: 9px; color: #4b5563; margin-top: 4px;">Kode Batch: <b>{$batchCode}</b></div>
+            </td>
+        </tr>
+    </table>
+
+    <div class="doc-title-block">
+        <div class="doc-title">REKAPITULASI PAYROLL BULANAN</div>
     </div>
 
-    <div class="header">
-        <div>
-            <div class="title">PT MAJU SEJAHTERA BERSAMA</div>
-            <div style="font-size: 12px; color: #64748b;">LAPORAN REKAPITULASI PAYROLL (BATCH REPORT)</div>
-        </div>
-        <div style="text-align: right; font-size: 11px; color: #64748b;">
-            Kode Batch: <b>{$batchCode}</b><br>Tanggal: {$printDate}
-        </div>
-    </div>
+    <table class="meta-table">
+        <tr>
+            <td class="meta-label">Nama Periode / Batch</td>
+            <td class="meta-value"><b>{$batchName}</b></td>
+            <td class="meta-label">Total Penerima</td>
+            <td class="meta-value">{$totalSlips} Orang Karyawan</td>
+        </tr>
+        <tr>
+            <td class="meta-label">Status Payroll</td>
+            <td class="meta-value"><b>{$status}</b></td>
+            <td class="meta-label">Tanggal Cetak</td>
+            <td class="meta-value">{$printDate}</td>
+        </tr>
+    </table>
 
-    <div class="meta-box">
-        <div>Nama Batch: <b>{$batchName}</b></div>
-        <div>Total Karyawan: <b>{$totalSlips} Orang</b></div>
-        <div>Status: <b style="color: #047857; text-transform: uppercase;">{$status}</b></div>
-    </div>
-
-    <table>
+    <table class="data-table">
         <thead>
             <tr>
-                <th style="width: 30px; text-align: center;">NO</th>
-                <th>NAMA KARYAWAN & DEPT</th>
+                <th style="width: 25px; text-align: center;">NO</th>
+                <th>KARYAWAN & JABATAN</th>
                 <th style="text-align: right;">GAJI POKOK</th>
                 <th style="text-align: right;">TUNJANGAN</th>
                 <th style="text-align: right;">LEMBUR</th>
+                <th style="text-align: right;">BPJS</th>
                 <th style="text-align: right;">KASBON</th>
                 <th style="text-align: right;">UNPAID</th>
                 <th style="text-align: right;">GAJI BERSIH (THP)</th>
@@ -891,19 +938,39 @@ HTML;
     </table>
 
     <div class="total-box">
-        <span>TOTAL PENGELUARAN GAJI (BATCH TOTAL):</span>
-        <span style="font-size: 18px; font-family: monospace; color: #34d399;">Rp {$totalAmountFmt}</span>
+        <table class="total-table">
+            <tr>
+                <td style="vertical-align: middle; font-weight: bold; font-size: 11px; text-transform: uppercase;">
+                    TOTAL PENGELUARAN GAJI (GRAND TOTAL):
+                </td>
+                <td style="vertical-align: middle; text-align: right; font-size: 15px; font-weight: bold; font-family: monospace; color: #111827;">
+                    Rp {$totalAmountFmt}
+                </td>
+            </tr>
+        </table>
+    </div>
+
+    <table class="signature-table">
+        <tr>
+            <td>
+                <div>Disiapkan Oleh,</div>
+                <div class="sig-line"></div>
+                <div style="font-weight: bold;">Staff Payroll / HRD</div>
+                <div style="font-size: 9px; color: #4b5563;">Divisi Kepegawaian</div>
+            </td>
+            <td>
+                <div>Disetujui & Diverifikasi Oleh,</div>
+                <div class="sig-line"></div>
+                <div style="font-weight: bold;">Finance & Executive Management</div>
+                <div style="font-size: 9px; color: #4b5563;">PT Maju Sejahtera Bersama</div>
+            </td>
+        </tr>
+    </table>
+
+    <div class="footer-note">
+        Laporan rekapitulasi ini digenerate secara otomatis oleh Sistem NATRA Enterprise HRIS dan terenkripsi untuk keamanan audit internal.
     </div>
 </div>
-
-<script>
-    window.addEventListener('DOMContentLoaded', function() {
-        var params = new URLSearchParams(window.location.search);
-        if (params.get('autoprint') === '1') {
-            setTimeout(function() { window.print(); }, 400);
-        }
-    });
-</script>
 </body>
 </html>
 HTML;

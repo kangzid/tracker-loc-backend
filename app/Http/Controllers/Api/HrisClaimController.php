@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\HrisClaim;
+use App\Services\ActivityLogService;
 use App\Models\HrisClaimType;
 use App\Services\EncryptedStorageService;
 use Illuminate\Http\Request;
@@ -234,6 +235,8 @@ class HrisClaimController extends Controller
             'status' => 'pending',
         ]);
 
+        $empName = $claim->employee && $claim->employee->user ? $claim->employee->user->name : "Karyawan #{$claim->employee_id}";
+        ActivityLogService::log($request, 'hris_claim', 'create', "Mengajukan klaim reimbursement ({$claim->code}): Rp " . number_format($claim->amount, 0, ',', '.') . " ({$empName})");
         return response()->json($claim->load(['employee.user', 'claimType', 'approver']), 201);
     }
 
@@ -268,6 +271,8 @@ class HrisClaimController extends Controller
         $claim->approver_note = $request->note ?? 'Disetujui oleh admin';
         $claim->save();
 
+        $empName = $claim->employee && $claim->employee->user ? $claim->employee->user->name : "Karyawan #{$claim->employee_id}";
+        ActivityLogService::log($request, 'hris_claim', 'approval', "Menyetujui klaim reimbursement ({$claim->code}): Rp " . number_format($claim->amount, 0, ',', '.') . " untuk {$empName}");
         return response()->json([
             'message' => 'Pengajuan klaim berhasil disetujui.',
             'data' => $claim->load(['employee.user', 'claimType', 'approver'])
@@ -285,6 +290,8 @@ class HrisClaimController extends Controller
         $claim->approver_note = $request->note ?? 'Ditolak';
         $claim->save();
 
+        $empName = $claim->employee && $claim->employee->user ? $claim->employee->user->name : "Karyawan #{$claim->employee_id}";
+        ActivityLogService::log($request, 'hris_claim', 'reject', "Menolak klaim reimbursement ({$claim->code}) milik {$empName}");
         return response()->json([
             'message' => 'Pengajuan klaim ditolak.',
             'data' => $claim->load(['employee.user', 'claimType', 'approver'])
@@ -306,6 +313,8 @@ class HrisClaimController extends Controller
         }
         $claim->save();
 
+        $empName = $claim->employee && $claim->employee->user ? $claim->employee->user->name : "Karyawan #{$claim->employee_id}";
+        ActivityLogService::log($request, 'hris_claim', 'paid', "Mencairkan pembayaran klaim ({$claim->code}): Rp " . number_format($claim->amount, 0, ',', '.') . " ({$empName})");
         return response()->json([
             'message' => 'Klaim berhasil ditandai telah dibayar.',
             'data' => $claim->load(['employee.user', 'claimType', 'approver'])
@@ -325,6 +334,8 @@ class HrisClaimController extends Controller
             }
         }
 
+        $empName = $claim->employee && $claim->employee->user ? $claim->employee->user->name : "Karyawan #{$claim->employee_id}";
+        ActivityLogService::log($request, 'hris_claim', 'delete', "Menghapus data klaim reimbursement: {$claim->code} ({$empName})");
         $claim->delete();
 
         return response()->json(['message' => 'Data klaim dan berkas bukti berhasil dihapus.']);
