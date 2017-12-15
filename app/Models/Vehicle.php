@@ -19,7 +19,18 @@ class Vehicle extends Model
         'longitude',
         'last_location_update',
         'is_active',
+        'token_generated_at',
     ];
+
+    protected static function boot()
+    {
+        parent::boot();
+
+        // Auto-delete all location history when vehicle is deleted
+        static::deleting(function ($vehicle) {
+            $vehicle->locations()->delete();
+        });
+    }
 
     protected function casts(): array
     {
@@ -28,6 +39,7 @@ class Vehicle extends Model
             'longitude' => 'decimal:8',
             'last_location_update' => 'datetime',
             'is_active' => 'boolean',
+            'token_generated_at' => 'datetime',
         ];
     }
 
@@ -39,5 +51,31 @@ class Vehicle extends Model
     public function latestLocation()
     {
         return $this->morphOne(Location::class, 'trackable')->latest('recorded_at');
+    }
+
+    public function admin()
+    {
+        return $this->belongsTo(User::class, 'admin_id');
+    }
+
+    /**
+     * Generate unique tracking token for GPS device
+     */
+    public function generateTrackingToken(): string
+    {
+        $token = bin2hex(random_bytes(32)); // 64 character token
+        $this->forceFill([
+            'tracking_token' => $token,
+            'token_generated_at' => now(),
+        ])->save();
+        return $token;
+    }
+
+    /**
+     * Regenerate tracking token (revoke old token)
+     */
+    public function regenerateTrackingToken(): string
+    {
+        return $this->generateTrackingToken();
     }
 }

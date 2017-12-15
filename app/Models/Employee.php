@@ -10,6 +10,7 @@ class Employee extends Model
     use HasFactory;
 
     protected $fillable = [
+        'admin_id',
         'user_id',
         'employee_id',
         'phone',
@@ -19,7 +20,19 @@ class Employee extends Model
         'latitude',
         'longitude',
         'last_location_update',
+        'basic_salary',
+        'photo_path',
     ];
+
+    protected static function boot()
+    {
+        parent::boot();
+
+        // Auto-delete all location history when employee is deleted
+        static::deleting(function ($employee) {
+            $employee->locations()->delete();
+        });
+    }
 
     protected function casts(): array
     {
@@ -35,9 +48,24 @@ class Employee extends Model
         return $this->belongsTo(User::class);
     }
 
+    public function admin()
+    {
+        return $this->belongsTo(User::class, 'admin_id');
+    }
+
+    public function payslips()
+    {
+        return $this->hasMany(HrisPayslip::class, 'employee_id');
+    }
+
     public function attendances()
     {
         return $this->hasMany(Attendance::class);
+    }
+
+    public function loans()
+    {
+        return $this->hasMany(HrisLoan::class, 'employee_id');
     }
 
     public function tasks()
@@ -54,4 +82,17 @@ class Employee extends Model
     {
         return $this->morphOne(Location::class, 'trackable')->latest('recorded_at');
     }
+
+    public function shiftAssignments()
+    {
+        return $this->hasMany(HrisShiftAssignment::class, 'employee_id');
+    }
+
+    public function todayShift($date = null)
+    {
+        $targetDate = $date ?: \Carbon\Carbon::today()->format('Y-m-d');
+        $assignment = $this->shiftAssignments()->where('date', $targetDate)->with('shift')->first();
+        return $assignment ? $assignment->shift : null;
+    }
+
 }
